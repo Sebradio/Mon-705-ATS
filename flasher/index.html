@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mon-705-ATS — Flasheur Web USB</title>
+<style>
+  body{font-family:system-ui,sans-serif;background:#111;color:#eee;margin:0;padding:24px}
+  .card{max-width:520px;margin:auto;background:#1e1e1e;padding:24px;border-radius:12px}
+  h2{margin-top:0;color:#4ade80}
+  input[type=file]{margin:12px 0;color:#ccc}
+  button{padding:10px 18px;border:none;border-radius:6px;background:#22c55e;color:#000;font-weight:700;cursor:pointer}
+  button:disabled{background:#555;color:#999;cursor:not-allowed}
+  pre{background:#0b0b0b;padding:12px;border-radius:8px;height:180px;overflow:auto;font-size:12px;color:#9ca3af}
+</style>
+</head>
+<body>
+<div class="card">
+  <h2>Flasheur Web USB — ATS-50 Mini</h2>
+  <p>Sélectionnez <code>.pio/build/ats-mini-esp32s3/firmware.bin</code> puis cliquez sur Flasher (Chrome / Edge).</p>
+  <input id="file" type="file" accept=".bin">
+  <br>
+  <button id="flashBtn">Connecter et Flasher (0x10000)</button>
+  <pre id="log"></pre>
+</div>
+<script type="module">
+import { ESPLoader, Transport } from "https://unpkg.com/esptool-js@0.4.5/bundle.js";
+const logEl = document.getElementById("log");
+const log = (m) => { logEl.textContent += m + "\n"; logEl.scrollTop = logEl.scrollHeight; };
+
+document.getElementById("flashBtn").onclick = async () => {
+  const file = document.getElementById("file").files[0];
+  if (!file) return alert("Sélectionnez d'abord firmware.bin");
+  try {
+    const port = await navigator.serial.requestPort();
+    const transport = new Transport(port, true);
+    const loader = new ESPLoader({ transport, baudrate: 115200, terminal: { clean(){}, writeLine: log, write: log } });
+    await loader.main();
+    const buf = await file.arrayBuffer();
+    const bytes = new Uint8Array(buf);
+    let binStr = "";
+    for (let i = 0; i < bytes.length; i++) binStr += String.fromCharCode(bytes[i]);
+    await loader.writeFlash({
+      fileArray: [{ data: binStr, address: 0x10000 }],
+      flashSize: "keep",
+      eraseAll: false,
+      compress: true,
+      reportProgress: (i, w, t) => log(`Progression: ${Math.round((w / t) * 100)}%`)
+    });
+    await loader.hardReset();
+    log("Flash terminé avec succès !");
+  } catch (e) {
+    log("Erreur: " + e.message);
+  }
+};
+</script>
+</body>
+</html>
