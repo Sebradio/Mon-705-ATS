@@ -32,5 +32,5 @@
 #define SCOPE_BINS      160
 
 // Si vous utilisez un écran TFT via TFT_eSPI, configurez User_Setup.h
-// et passez USE_TFT_DISPLAY à 1. 0 par défaut pour éviter tout crash matériel.
-#define USE_TFT_DISPLAY 0
+// et passez USE_TFT_DISPLAY à 1.
+#define USE_TFT_DISPLAY 1
