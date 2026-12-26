@@ -1,7 +1,8 @@
 #include <Arduino.h>
 #include <WiFi.h>
 #include "config.h"
-#include "ic705_udp.h"
+#include "open705_tci.h"
+#include "web_config.h"
 
 #if USE_I2S_AUDIO
 #include <driver/i2s.h>
@@ -12,19 +13,17 @@
 TFT_eSPI tft = TFT_eSPI();
 #endif
 
-IC705UdpClient ic705;
+Open705TciClient open705;
+AtsConfig cfg;
+bool configMode = false;
 
-// Pas de syntonisation (Hz)
 static const uint32_t kSteps[] = {10, 100, 1000, 10000, 100000, 1000000};
 static const char* kStepLabels[] = {"10 Hz", "100 Hz", "1 kHz", "10 kHz", "100 kHz", "1 MHz"};
-static size_t stepIdx = 2; // 1 kHz par défaut
+static size_t stepIdx = 2;
 
-static const IcMode kModes[] = {
-    IcMode::LSB, IcMode::USB, IcMode::AM, IcMode::CW, IcMode::FM, IcMode::DV
-};
-static size_t modeIdx = 1;
+static const char* kModes[] = {"lsb", "usb", "am", "cw", "fm", "dstar", "dmr", "tetra"};
+static size_t modeIdx = 4;
 
-// Encodeur rotatif
 volatile int32_t encoderDelta = 0;
 uint8_t lastEncState = 0;
 
@@ -43,7 +42,7 @@ void IRAM_ATTR onEncoderISR() {
 
 #if USE_I2S_AUDIO
 void initI2S() {
-    i2s_config_t cfg = {
+    i2s_config_t cfgI2s = {
         .mode = static_cast<i2s_mode_t>(I2S_MODE_MASTER | I2S_MODE_TX),
         .sample_rate = 8000,
         .bits_per_sample = I2S_BITS_PER_SAMPLE_16BIT,
@@ -61,7 +60,7 @@ void initI2S() {
         .data_out_num = I2S_DOUT_PIN,
         .data_in_num = I2S_PIN_NO_CHANGE
     };
-    i2s_driver_install(I2S_NUM_0, &cfg, 0, nullptr);
+    i2s_driver_install(I2S_NUM_0, &cfgI2s, 0, nullptr);
     i2s_set_pin(I2S_NUM_0, &pins);
 }
 
@@ -71,30 +70,15 @@ void onAudioSamples(const int16_t* samples, size_t count) {
 }
 #endif
 
-void drawSpectrum() {
-#if USE_TFT_DISPLAY
-    if (!ic705.hasScopeUpdate()) return;
-    const uint8_t* bins = ic705.getScopeBins();
-    const int baseY = 230;
-    const int maxH  = 65;
-    tft.fillRect(10, baseY - maxH, SCOPE_BINS, maxH + 1, TFT_BLACK);
-    for (int x = 0; x < SCOPE_BINS; ++x) {
-        int h = (bins[x] * maxH) / 160;
-        if (h > maxH) h = maxH;
-        tft.drawFastVLine(10 + x, baseY - h, h, TFT_GREEN);
-    }
-#endif
-}
-
 void drawUI(bool force = false) {
     static uint64_t prevFreq = 0;
-    static IcMode prevMode = IcMode::USB;
+    static String prevMode = "";
     static size_t prevStep = 99;
     static bool prevConn = false;
 
-    uint64_t freq = ic705.getFrequencyHz();
-    IcMode mode = ic705.getMode();
-    bool conn = ic705.isConnected();
+    uint64_t freq = open705.getFrequencyHz();
+    String mode = open705.getModeName();
+    bool conn = open705.isConnected();
 
     if (!force && freq == prevFreq && mode == prevMode && stepIdx == prevStep && conn == prevConn) {
         return;
@@ -110,16 +94,12 @@ void drawUI(bool force = false) {
     uint32_t hz  = freq % 1000ULL;
     snprintf(freqStr, sizeof(freqStr), "%lu.%03lu.%03lu", mhz, khz, hz);
 
-    Serial.printf("[%s] %s MHz | Mode: %s | Step: %s\n",
-                  conn ? "IC-705 OK" : "Connexion...",
-                  freqStr, ic705.getModeName(), kStepLabels[stepIdx]);
-
 #if USE_TFT_DISPLAY
     tft.fillScreen(TFT_BLACK);
     tft.setTextColor(conn ? TFT_GREEN : TFT_ORANGE, TFT_BLACK);
     tft.setTextSize(2);
     tft.setCursor(10, 10);
-    tft.print(conn ? "IC-705 WiFi OK" : "Connexion IC-705...");
+    tft.print(conn ? "Open705 TCI RX" : "Connexion TCI...");
 
     tft.setTextColor(TFT_WHITE, TFT_BLACK);
     tft.setTextSize(3);
@@ -129,7 +109,7 @@ void drawUI(bool force = false) {
     tft.setTextColor(TFT_CYAN, TFT_BLACK);
     tft.setTextSize(2);
     tft.setCursor(10, 105);
-    tft.printf("Mode: %s", ic705.getModeName());
+    tft.printf("Mode: %s", mode.c_str());
 
     tft.setTextColor(TFT_YELLOW, TFT_BLACK);
     tft.setCursor(10, 135);
@@ -150,7 +130,7 @@ void handleButton() {
         uint32_t held = millis() - downAt;
         if (held > 600) {
             modeIdx = (modeIdx + 1) % (sizeof(kModes) / sizeof(kModes[0]));
-            ic705.setMode(kModes[modeIdx]);
+            open705.setMode(kModes[modeIdx]);
         } else if (held > 30) {
             stepIdx = (stepIdx + 1) % (sizeof(kSteps) / sizeof(kSteps[0]));
         }
@@ -167,6 +147,8 @@ void setup() {
     attachInterrupt(digitalPinToInterrupt(ENC_PIN_A), onEncoderISR, CHANGE);
     attachInterrupt(digitalPinToInterrupt(ENC_PIN_B), onEncoderISR, CHANGE);
 
+    loadAtsConfig(cfg);
+
 #if USE_TFT_DISPLAY
     tft.init();
     tft.setRotation(1);
@@ -174,32 +156,51 @@ void setup() {
     tft.setTextColor(TFT_WHITE, TFT_BLACK);
     tft.setTextSize(2);
     tft.setCursor(10, 20);
-    tft.println("ATS-50 Mini -> IC-705");
-    tft.setCursor(10, 50);
-    tft.println("Connexion WiFi...");
+    tft.println("ATS-50 Mini -> Open705");
 #endif
 
-    WiFi.mode(WIFI_STA);
-    WiFi.begin(WIFI_SSID, WIFI_PASS);
-    while (WiFi.status() != WL_CONNECTED) {
-        delay(300);
-        Serial.print(".");
+    // Maintenir le bouton au démarrage pour ouvrir le portail web de config
+    if (digitalRead(ENC_PIN_BTN) == LOW) {
+        configMode = true;
+        startConfigPortal(cfg);
+#if USE_TFT_DISPLAY
+        tft.setCursor(10, 60);
+        tft.println("WiFi: ATS50-MINI-CONFIG");
+        tft.setCursor(10, 90);
+        tft.println("http://192.168.4.1");
+#endif
+        return;
     }
-    Serial.printf("\nWiFi OK, IP: %s\n", WiFi.localIP().toString().c_str());
+
+    WiFi.mode(WIFI_STA);
+    WiFi.begin(cfg.wifiSsid.c_str(), cfg.wifiPass.c_str());
+    uint32_t t0 = millis();
+    while (WiFi.status() != WL_CONNECTED && (millis() - t0) < 12000) {
+        delay(300);
+    }
+    if (WiFi.status() != WL_CONNECTED) {
+        configMode = true;
+        startConfigPortal(cfg);
+        return;
+    }
 
 #if USE_I2S_AUDIO
     initI2S();
-    ic705.setAudioCallback(onAudioSamples);
+    open705.setAudioCallback(onAudioSamples);
 #endif
 
-    ic705.begin(IC705_IP, IC705_CTRL_PORT, IC705_CIV_PORT, IC705_AUDIO_PORT, IC705_USER, IC705_PASS);
+    open705.begin(cfg.open705Ip.c_str(), cfg.tciPort);
     drawUI(true);
 }
 
 void loop() {
-    ic705.loop();
+    if (configMode) {
+        handleConfigPortal();
+        return;
+    }
+
+    open705.loop();
     handleButton();
-    drawSpectrum();
 
     int32_t delta = 0;
     noInterrupts();
@@ -208,10 +209,10 @@ void loop() {
     interrupts();
 
     if (delta != 0) {
-        int64_t newFreq = static_cast<int64_t>(ic705.getFrequencyHz()) +
+        int64_t newFreq = static_cast<int64_t>(open705.getFrequencyHz()) +
                           static_cast<int64_t>(delta) * static_cast<int64_t>(kSteps[stepIdx]);
         if (newFreq >= 30000 && newFreq <= 470000000LL) {
-            ic705.setFrequencyHz(static_cast<uint64_t>(newFreq));
+            open705.setFrequencyHz(static_cast<uint64_t>(newFreq));
             drawUI(true);
         }
     }
