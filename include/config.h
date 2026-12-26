@@ -22,8 +22,10 @@
 #define ENC_PIN_B       1                 // Encodeur rotatif B
 #define ENC_PIN_BTN     21                // Bouton poussoir de l'encodeur
 
-// Sortie audio I2S (DAC / Ampli interne ATS-50 Mini) - 0 par défaut (mode sûr)
-#define USE_I2S_AUDIO   0
+// Sortie audio I2S (DAC / Ampli interne ATS-50 Mini)
+#define USE_I2S_AUDIO   1
+#define PIN_AMP_EN      10
+#define PIN_AUDIO_MUTE  3
 #define I2S_BCLK_PIN    17
 #define I2S_LRC_PIN     18
 #define I2S_DOUT_PIN    16

@@ -17,12 +17,21 @@ Open705TciClient open705;
 AtsConfig cfg;
 bool configMode = false;
 
-static const uint32_t kSteps[] = {10, 100, 1000, 10000, 100000, 1000000};
-static const char* kStepLabels[] = {"10 Hz", "100 Hz", "1 kHz", "10 kHz", "100 kHz", "1 MHz"};
-static size_t stepIdx = 2;
+static const uint32_t kSteps[] = {10, 100, 1000, 6250, 12500, 50000, 100000, 1000000};
+static const char* kStepLabels[] = {"10 Hz", "100 Hz", "1 kHz", "6.25k", "12.5k", "50 kHz", "100k", "1 MHz"};
+static size_t stepIdx = 4; // 12.5 kHz par défaut
 
-static const char* kModes[] = {"lsb", "usb", "am", "cw", "fm", "dstar", "dmr", "tetra"};
+static const char* kModes[] = {"lsb", "usb", "am", "cw", "fm", "wfm", "dstar", "dmr", "tetra"};
 static size_t modeIdx = 4;
+
+static const int kBandwidths[] = {2400, 6000, 12500, 25000};
+static const char* kBwLabels[] = {"2.4k", "6.0k", "12.5k", "25k"};
+static size_t bwIdx = 2;
+
+static int sqlLevel = 20;
+
+enum MenuItem { MENU_VFO = 0, MENU_MODE, MENU_STEP, MENU_BW, MENU_SQL, MENU_COUNT };
+static int activeMenu = MENU_VFO;
 
 volatile int32_t encoderDelta = 0;
 uint8_t lastEncState = 0;
@@ -42,6 +51,11 @@ void IRAM_ATTR onEncoderISR() {
 
 #if USE_I2S_AUDIO
 void initI2S() {
+    pinMode(PIN_AMP_EN, OUTPUT);
+    digitalWrite(PIN_AMP_EN, HIGH);
+    pinMode(PIN_AUDIO_MUTE, OUTPUT);
+    digitalWrite(PIN_AUDIO_MUTE, LOW);
+
     i2s_config_t cfgI2s = {
         .mode = static_cast<i2s_mode_t>(I2S_MODE_MASTER | I2S_MODE_TX),
         .sample_rate = 8000,
@@ -73,20 +87,22 @@ void onAudioSamples(const int16_t* samples, size_t count) {
 void drawUI(bool force = false) {
     static uint64_t prevFreq = 0;
     static String prevMode = "";
-    static size_t prevStep = 99;
+    static size_t prevStep = 99, prevBw = 99;
+    static int prevSql = -1, prevMenu = -1, prevS = -999;
     static bool prevConn = false;
 
     uint64_t freq = open705.getFrequencyHz();
     String mode = open705.getModeName();
     bool conn = open705.isConnected();
+    int smeter = open705.getSmeterDbm();
 
-    if (!force && freq == prevFreq && mode == prevMode && stepIdx == prevStep && conn == prevConn) {
+    if (!force && freq == prevFreq && mode == prevMode && stepIdx == prevStep &&
+        bwIdx == prevBw && sqlLevel == prevSql && activeMenu == prevMenu &&
+        smeter == prevS && conn == prevConn) {
         return;
     }
-    prevFreq = freq;
-    prevMode = mode;
-    prevStep = stepIdx;
-    prevConn = conn;
+    prevFreq = freq; prevMode = mode; prevStep = stepIdx; prevBw = bwIdx;
+    prevSql = sqlLevel; prevMenu = activeMenu; prevS = smeter; prevConn = conn;
 
     char freqStr[24];
     uint32_t mhz = freq / 1000000ULL;
@@ -96,24 +112,37 @@ void drawUI(bool force = false) {
 
 #if USE_TFT_DISPLAY
     tft.fillScreen(TFT_BLACK);
-    tft.setTextColor(conn ? TFT_GREEN : TFT_ORANGE, TFT_BLACK);
     tft.setTextSize(2);
-    tft.setCursor(10, 10);
-    tft.print(conn ? "Open705 TCI RX" : "Connexion TCI...");
+    tft.setTextColor(conn ? TFT_GREEN : TFT_ORANGE, TFT_BLACK);
+    tft.setCursor(8, 6);
+    tft.print(conn ? "Open705 RX" : "Connexion TCI...");
 
-    tft.setTextColor(TFT_WHITE, TFT_BLACK);
+    tft.setTextColor(activeMenu == MENU_VFO ? TFT_WHITE : TFT_LIGHTGREY, TFT_BLACK);
     tft.setTextSize(3);
-    tft.setCursor(10, 55);
+    tft.setCursor(8, 36);
     tft.print(freqStr);
 
-    tft.setTextColor(TFT_CYAN, TFT_BLACK);
     tft.setTextSize(2);
-    tft.setCursor(10, 105);
-    tft.printf("Mode: %s", mode.c_str());
+    tft.setTextColor(activeMenu == MENU_MODE ? TFT_YELLOW : TFT_CYAN, TFT_BLACK);
+    tft.setCursor(8, 76);
+    tft.printf("MODE:%s", mode.c_str());
 
-    tft.setTextColor(TFT_YELLOW, TFT_BLACK);
-    tft.setCursor(10, 135);
-    tft.printf("Pas : %s", kStepLabels[stepIdx]);
+    tft.setTextColor(activeMenu == MENU_STEP ? TFT_YELLOW : TFT_SILVER, TFT_BLACK);
+    tft.setCursor(165, 76);
+    tft.printf("PAS:%s", kStepLabels[stepIdx]);
+
+    tft.setTextColor(activeMenu == MENU_BW ? TFT_YELLOW : TFT_SILVER, TFT_BLACK);
+    tft.setCursor(8, 102);
+    tft.printf("BW:%s", kBwLabels[bwIdx]);
+
+    tft.setTextColor(activeMenu == MENU_SQL ? TFT_YELLOW : TFT_SILVER, TFT_BLACK);
+    tft.setCursor(165, 102);
+    tft.printf("SQL:%d", sqlLevel);
+
+    // S-mètre (barre -120 dBm -> -40 dBm)
+    int bars = constrain(map(smeter, -120, -40, 0, 280), 0, 280);
+    tft.drawRect(8, 136, 284, 16, TFT_DARKGREY);
+    tft.fillRect(10, 138, bars, 12, bars > 200 ? TFT_RED : TFT_GREEN);
 #endif
 }
 
@@ -128,13 +157,10 @@ void handleButton() {
     } else if (!pressed && btnDown) {
         btnDown = false;
         uint32_t held = millis() - downAt;
-        if (held > 600) {
-            modeIdx = (modeIdx + 1) % (sizeof(kModes) / sizeof(kModes[0]));
-            open705.setMode(kModes[modeIdx]);
-        } else if (held > 30) {
-            stepIdx = (stepIdx + 1) % (sizeof(kSteps) / sizeof(kSteps[0]));
+        if (held > 30) {
+            activeMenu = (activeMenu + 1) % MENU_COUNT;
+            drawUI(true);
         }
-        drawUI(true);
     }
 }
 
@@ -161,7 +187,6 @@ void setup() {
     tft.println("ATS-50 Mini -> Open705");
 #endif
 
-    // Maintenir le bouton au démarrage pour ouvrir le portail web de config
     if (digitalRead(ENC_PIN_BTN) == LOW) {
         configMode = true;
         startConfigPortal(cfg);
@@ -211,12 +236,31 @@ void loop() {
     interrupts();
 
     if (delta != 0) {
-        int64_t newFreq = static_cast<int64_t>(open705.getFrequencyHz()) +
-                          static_cast<int64_t>(delta) * static_cast<int64_t>(kSteps[stepIdx]);
-        if (newFreq >= 30000 && newFreq <= 470000000LL) {
-            open705.setFrequencyHz(static_cast<uint64_t>(newFreq));
-            drawUI(true);
+        int dir = (delta > 0) ? 1 : -1;
+        if (activeMenu == MENU_VFO) {
+            int64_t newFreq = static_cast<int64_t>(open705.getFrequencyHz()) +
+                              static_cast<int64_t>(delta) * static_cast<int64_t>(kSteps[stepIdx]);
+            if (newFreq >= 30000 && newFreq <= 470000000LL) {
+                open705.setFrequencyHz(static_cast<uint64_t>(newFreq));
+            }
+        } else if (activeMenu == MENU_MODE) {
+            int n = sizeof(kModes) / sizeof(kModes[0]);
+            modeIdx = (modeIdx + dir + n) % n;
+            open705.setMode(kModes[modeIdx]);
+            if (strcmp(kModes[modeIdx], "fm") == 0) stepIdx = 4;       // 12.5 kHz
+            else if (strcmp(kModes[modeIdx], "wfm") == 0) stepIdx = 5; // 50 kHz
+        } else if (activeMenu == MENU_STEP) {
+            int n = sizeof(kSteps) / sizeof(kSteps[0]);
+            stepIdx = (stepIdx + dir + n) % n;
+        } else if (activeMenu == MENU_BW) {
+            int n = sizeof(kBandwidths) / sizeof(kBandwidths[0]);
+            bwIdx = (bwIdx + dir + n) % n;
+            open705.setBandwidthHz(kBandwidths[bwIdx]);
+        } else if (activeMenu == MENU_SQL) {
+            sqlLevel = constrain(sqlLevel + dir * 5, 0, 100);
+            open705.setSquelch(sqlLevel);
         }
+        drawUI(true);
     }
 
     drawUI(false);
