@@ -1,6 +1,9 @@
-# ATS-50 Mini — Contrôleur WiFi pour Icom IC-705
+# ATS-50 Mini — Contrôleur WiFi pour Icom IC-705 (Open705)
 
-Firmware PlatformIO (ESP32-S3) permettant de piloter un **Icom IC-705** en WiFi (protocole UDP / CI-V) directement depuis un **ATS-50 Mini**.
+Firmware PlatformIO (ESP32-S3) permettant de piloter en **réception seule (RX)** un **Icom IC-705** (avec **Open705** en TCI WebSocket) directement depuis un **ATS-50 Mini**.
+
+## ⚡ Flasheur Web USB (Chrome / Edge)
+- **[Ouvrir le flasheur web (GitHub Pages)](https://sebradio.github.io/Mon-705-ATS/flasher/)** *(ou ouvrez [flasher/index.html](flasher/index.html) en local)*
 
 ## 1. Configuration de l'Icom IC-705
 Sur l'IC-705 :
