@@ -139,6 +139,8 @@ void handleButton() {
 }
 
 void setup() {
+    pinMode(15, OUTPUT);
+    digitalWrite(15, HIGH); // PIN_POWER_ON ATS-Mini
     Serial.begin(115200);
     pinMode(ENC_PIN_A, INPUT_PULLUP);
     pinMode(ENC_PIN_B, INPUT_PULLUP);

@@ -30,9 +30,13 @@ const char kHtmlPage[] PROGMEM = R"HTML(
   <h2>ATS-50 Mini &rarr; Open705</h2>
   <form method="POST" action="/save">
     <label>SSID WiFi (Box ou IC-705 AP)</label>
-    <input name="ssid" value="%SSID%" required>
-    <label>Mot de passe WiFi</label>
-    <input name="pass" type="password" value="%PASS%">
+    <div style="display:flex;gap:6px">
+      <input id="ssidInput" name="ssid" value="%SSID%" required>
+      <button type="button" onclick="scanWifi()" style="width:auto;margin-top:4px;padding:8px 12px;background:#3b82f6;color:#fff">Scanner</button>
+    </div>
+    <select id="wifiList" style="display:none;width:100%;margin-top:6px;padding:8px;border-radius:6px;background:#2a2a2a;color:#fff;border:1px solid #444" onchange="document.getElementById('ssidInput').value=this.value"></select>
+    <label>Mot de passe WiFi (copier-coller autorisé)</label>
+    <input name="pass" type="text" autocomplete="off" value="%PASS%">
     <label>Adresse IP de l'IC-705 (Open705)</label>
     <input name="ip" value="%IP%" required>
     <label>Port TCI WebSocket</label>
@@ -40,6 +44,19 @@ const char kHtmlPage[] PROGMEM = R"HTML(
     <button type="submit">Enregistrer et redémarrer</button>
   </form>
 </div>
+<script>
+async function scanWifi(){
+  const sel=document.getElementById('wifiList');
+  sel.style.display='block';
+  sel.innerHTML='<option>Recherche en cours...</option>';
+  try{
+    const r=await fetch('/scan');
+    const list=await r.json();
+    sel.innerHTML='<option value="">-- Choisir un réseau --</option>';
+    list.forEach(w=>{const o=document.createElement('option');o.value=w.ssid;o.textContent=w.ssid+' ('+w.rssi+' dBm)';sel.appendChild(o);});
+  }catch(e){sel.innerHTML='<option>Erreur scan</option>';}
+}
+</script>
 </body>
 </html>
 )HTML";
@@ -83,11 +100,24 @@ void saveAtsConfig(const AtsConfig& cfg) {
     prefs.end();
 }
 
+void handleScan() {
+    int n = WiFi.scanNetworks();
+    String json = "[";
+    for (int i = 0; i < n; ++i) {
+        if (i > 0) json += ",";
+        json += "{\"ssid\":\"" + WiFi.SSID(i) + "\",\"rssi\":" + String(WiFi.RSSI(i)) + "}";
+    }
+    json += "]";
+    WiFi.scanDelete();
+    server.send(200, "application/json", json);
+}
+
 void startConfigPortal(AtsConfig& cfg) {
     activeCfg = &cfg;
-    WiFi.mode(WIFI_AP);
+    WiFi.mode(WIFI_AP_STA);
     WiFi.softAP("ATS50-MINI-CONFIG");
     server.on("/", HTTP_GET, handleRoot);
+    server.on("/scan", HTTP_GET, handleScan);
     server.on("/save", HTTP_POST, handleSave);
     server.begin();
     Serial.printf("Portail config: http://%s/\n", WiFi.softAPIP().toString().c_str());
