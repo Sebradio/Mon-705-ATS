@@ -22,8 +22,8 @@
 #define ENC_PIN_B       1                 // Encodeur rotatif B
 #define ENC_PIN_BTN     21                // Bouton poussoir de l'encodeur
 
-// Sortie audio I2S (DAC / Ampli interne ATS-50 Mini)
-#define USE_I2S_AUDIO   1
+// Sortie audio I2S (DAC / Ampli interne ATS-50 Mini) - 0 par défaut (mode sûr)
+#define USE_I2S_AUDIO   0
 #define I2S_BCLK_PIN    17
 #define I2S_LRC_PIN     18
 #define I2S_DOUT_PIN    16
@@ -32,5 +32,5 @@
 #define SCOPE_BINS      160
 
 // Si vous utilisez un écran TFT via TFT_eSPI, configurez User_Setup.h
-// ou définissez USE_TFT_DISPLAY à 0 pour tester uniquement via le port série.
-#define USE_TFT_DISPLAY 1
+// et passez USE_TFT_DISPLAY à 1. 0 par défaut pour éviter tout crash matériel.
+#define USE_TFT_DISPLAY 0
